@@ -8,10 +8,19 @@
 export const AD_NETWORKS = {
   MONETAG: 'monetag',
   ADSTERRA: 'adsterra',
+  ADSGALAXY: 'adsgalaxy',
   DIRECT: 'direct',
 } as const;
 
 export type AdNetworkType = typeof AD_NETWORKS[keyof typeof AD_NETWORKS];
+
+export const ADSGALAXY_CONFIG = {
+  MINI_APP_ID: 186,
+  SDK_SCRIPT_ID: 'adsgalaxy-sdk',
+  SDK_URL: 'https://app.adsgalaxy.online/sdk.js?id=186',
+  CALLBACK_PATH: '/api/v1/ads/adsgalaxy/callback',
+  VERIFY_STATUS_PATH: '/api/v1/ads/adsgalaxy/verify-status',
+} as const;
 
 export const MONETAG_CONFIG = {
   ZONE_ID: '11955914',
@@ -46,5 +55,6 @@ export const AD_PLACEMENTS = {
   POPUNDER: 'popunder',
   UNLOCK_ACTION: 'unlock_action',
   SMARTLINK_SPONSOR: 'smartlink_sponsor',
+  ADSGALAXY_REWARDED: 'adsgalaxy_rewarded',
   PREMIUM_REWARD: 'premium_reward',
 } as const;

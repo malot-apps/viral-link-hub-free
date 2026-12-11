@@ -30,6 +30,15 @@ export async function POST(req: NextRequest) {
     }
 
     const placement = body.placement || 'unlock_action';
+    if (body.network === 'adsgalaxy') {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'AdsGalaxy rewards are isolated from Monetag sessions and require the signed AdsGalaxy reward callback.',
+        },
+        { status: 400 }
+      );
+    }
     const network = body.network === 'adsterra' ? 'adsterra' : 'monetag';
 
     const sessionResult = await startAdSession({

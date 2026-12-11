@@ -3,10 +3,37 @@
 import { MONETAG_CONFIG, ADSTERRA_CONFIG, AD_NETWORKS } from './ad-constants';
 import { AnalyticsEventType } from './types';
 
+export interface AdsGalaxyAdResult {
+  request_id: string;
+  event_id?: string;
+  completed?: boolean;
+  reward_eligible?: boolean;
+  status?: string;
+}
+
+export type AdsGalaxyErrorCode =
+  | 'NO_FILL'
+  | 'INVALID_INIT_DATA'
+  | 'SDK_LOAD_FAILED'
+  | 'CONFIRMATION_FAILED'
+  | 'DISMISSED'
+  | 'IN_PROGRESS'
+  | 'UNKNOWN_ERROR';
+
+export interface AdsGalaxyShowOutcome {
+  success: boolean;
+  result?: AdsGalaxyAdResult;
+  code?: AdsGalaxyErrorCode;
+  noFill?: boolean;
+  invalidContext?: boolean;
+  error?: string;
+}
+
 declare global {
   interface Window {
     [key: string]: any;
     show_11955914?: (options?: any) => Promise<any>;
+    showAdsGalaxy?: () => Promise<AdsGalaxyAdResult>;
   }
 }
 
@@ -45,6 +72,184 @@ export function isTelegramWebApp(): boolean {
 // Singleton state trackers
 let monetagSdkPromise: Promise<boolean> | null = null;
 let monetagInAppInitialized = false;
+let adsGalaxyInFlight = false;
+
+/**
+ * Returns the raw signed Telegram WebApp initData query string when running inside Telegram.
+ */
+export function getTelegramRawInitData(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const raw = window.Telegram?.WebApp?.initData;
+    return typeof raw === 'string' ? raw.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Waits briefly for the single root-mounted AdsGalaxy <Script id="adsgalaxy-sdk"> to attach window.showAdsGalaxy.
+ * Intentionally does NOT inject a duplicate script tag.
+ */
+function waitForAdsGalaxySdk(timeoutMs = 5000): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (typeof window.showAdsGalaxy === 'function') return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const scriptEl = document.getElementById('adsgalaxy-sdk') as HTMLScriptElement | null;
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const finish = (ready: boolean) => {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      scriptEl?.removeEventListener('load', handleLoad);
+      scriptEl?.removeEventListener('error', handleError);
+      resolve(ready);
+    };
+
+    const handleLoad = () => finish(typeof window.showAdsGalaxy === 'function');
+    const handleError = () => finish(false);
+
+    scriptEl?.addEventListener('load', handleLoad, { once: true });
+    scriptEl?.addEventListener('error', handleError, { once: true });
+
+    timer = setInterval(() => {
+      if (typeof window.showAdsGalaxy === 'function') {
+        finish(true);
+      } else if (Date.now() - started >= timeoutMs) {
+        finish(false);
+      }
+    }, 120);
+  });
+}
+
+function normalizeAdsGalaxyError(err: unknown): AdsGalaxyShowOutcome {
+  const errObj = (err && typeof err === 'object' ? err : {}) as {
+    code?: unknown;
+    message?: unknown;
+  };
+  const rawCode = typeof errObj.code === 'string' ? errObj.code.trim().toUpperCase() : '';
+  const rawMessage = typeof errObj.message === 'string' ? errObj.message.trim().slice(0, 180) : '';
+
+  if (rawCode === 'NO_FILL' || /no[\s_-]?fill|no eligible ad/i.test(rawMessage)) {
+    return {
+      success: false,
+      code: 'NO_FILL',
+      noFill: true,
+      error: 'No AdsGalaxy ads are available right now. Please try again shortly or use the unlock option above.',
+    };
+  }
+
+  if (rawCode === 'INVALID_INIT_DATA' || /init[\s_-]?data|telegram context/i.test(rawMessage)) {
+    return {
+      success: false,
+      code: 'INVALID_INIT_DATA',
+      invalidContext: true,
+      error: 'AdsGalaxy rewarded ads require opening this Mini App inside Telegram with an active session.',
+    };
+  }
+
+  if (rawCode === 'SDK_LOAD_FAILED') {
+    return {
+      success: false,
+      code: 'SDK_LOAD_FAILED',
+      error: 'AdsGalaxy SDK failed to load. Please pause any ad-blocker or check your connection and retry.',
+    };
+  }
+
+  if (rawCode === 'CONFIRMATION_FAILED') {
+    return {
+      success: false,
+      code: 'CONFIRMATION_FAILED',
+      error: 'AdsGalaxy could not confirm ad completion. No reward or unlock step was granted.',
+    };
+  }
+
+  if (
+    rawCode === 'DISMISSED' ||
+    rawCode === 'AD_CLOSED' ||
+    rawCode === 'CANCELLED' ||
+    /dismiss|closed|cancel|skip/i.test(rawMessage)
+  ) {
+    return {
+      success: false,
+      code: 'DISMISSED',
+      error: 'Ad was closed before finishing. Watch the complete ad to unlock a verified step.',
+    };
+  }
+
+  return {
+    success: false,
+    code: 'UNKNOWN_ERROR',
+    error: rawMessage || 'AdsGalaxy ad could not be displayed. Please try again or use the option above.',
+  };
+}
+
+/**
+ * Triggers window.showAdsGalaxy() strictly in response to an explicit user click.
+ * Never grants rewards itself — returns result.request_id so the caller can query
+ * the backend for an HMAC-verified server callback.
+ */
+export async function showAdsGalaxyRewardedAd(): Promise<AdsGalaxyShowOutcome> {
+  if (typeof window === 'undefined') {
+    return {
+      success: false,
+      code: 'SDK_LOAD_FAILED',
+      error: 'Browser window is unavailable.',
+    };
+  }
+
+  if (adsGalaxyInFlight) {
+    return {
+      success: false,
+      code: 'IN_PROGRESS',
+      error: 'An AdsGalaxy ad is already open.',
+    };
+  }
+
+  adsGalaxyInFlight = true;
+  try {
+    const ready = await waitForAdsGalaxySdk(5000);
+    if (!ready || typeof window.showAdsGalaxy !== 'function') {
+      return {
+        success: false,
+        code: 'SDK_LOAD_FAILED',
+        error: 'AdsGalaxy SDK did not finish loading. Disable ad-blockers or reload and try again.',
+      };
+    }
+
+    const result = await window.showAdsGalaxy();
+    const requestId =
+      result && typeof result.request_id === 'string' ? result.request_id.trim() : '';
+
+    if (!requestId) {
+      return {
+        success: false,
+        code: 'CONFIRMATION_FAILED',
+        error: 'Ad ended without a verifiable request ID. No unlock step was granted.',
+      };
+    }
+
+    return {
+      success: true,
+      result: {
+        request_id: requestId,
+        event_id: typeof result.event_id === 'string' ? result.event_id.trim() : undefined,
+        completed: Boolean(result.completed),
+        reward_eligible: Boolean(result.reward_eligible),
+        status: typeof result.status === 'string' ? result.status : undefined,
+      },
+    };
+  } catch (err) {
+    console.warn('[AdsGalaxy Rewarded Error]:', err);
+    return normalizeAdsGalaxyError(err);
+  } finally {
+    adsGalaxyInFlight = false;
+  }
+}
 
 /**
  * Loads the Monetag SDK script dynamically with a single-load guard.

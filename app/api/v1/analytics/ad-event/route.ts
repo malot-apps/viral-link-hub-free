@@ -46,8 +46,8 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // CRITICAL: NEVER reward ad clicks! Only verified completions through /ads/claim-reward or explicit verified event.
-    if ((eventType === 'ad_completion' || eventType === 'ad_complete') && userId) {
+    // CRITICAL: NEVER reward ad clicks, and NEVER credit AdsGalaxy from client telemetry!
+    if ((eventType === 'ad_completion' || eventType === 'ad_complete') && userId && network !== 'adsgalaxy') {
       const result = await recordAdCompletionAction({
         userId: String(userId),
         placement,

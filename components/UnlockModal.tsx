@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Image from 'next/image';
 import {
   X,
@@ -19,10 +19,24 @@ import {
   Share2,
   Play,
   AlertCircle,
+  Zap,
+  Clock,
 } from 'lucide-react';
 import { IVideo, ITelegramUser, IUserProfile, ISettings } from '@/lib/types';
-import { MONETAG_CONFIG, ADSTERRA_CONFIG, AD_NETWORKS } from '@/lib/ad-constants';
-import { isTelegramWebApp, showMonetagRewardedInterstitial, trackAdTelemetry } from '@/lib/ad-manager';
+import {
+  MONETAG_CONFIG,
+  ADSTERRA_CONFIG,
+  ADSGALAXY_CONFIG,
+  AD_NETWORKS,
+  AD_PLACEMENTS,
+} from '@/lib/ad-constants';
+import {
+  getTelegramRawInitData,
+  isTelegramWebApp,
+  showAdsGalaxyRewardedAd,
+  showMonetagRewardedInterstitial,
+  trackAdTelemetry,
+} from '@/lib/ad-manager';
 
 interface UnlockModalProps {
   video: IVideo | null;
@@ -71,6 +85,36 @@ function UnlockModalContent({
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [showWebFallback, setShowWebFallback] = useState<boolean>(false);
+
+  // AdsGalaxy State (strictly isolated from Monetag; unlocks ONLY after signed server callback)
+  type AdsGalaxyUiStatus =
+    | 'idle'
+    | 'loading'
+    | 'pending_confirmation'
+    | 'timeout'
+    | 'no_fill'
+    | 'invalid_context'
+    | 'verified'
+    | 'error';
+  const [adsGalaxyStatus, setAdsGalaxyStatus] = useState<AdsGalaxyUiStatus>('idle');
+  const [adsGalaxyMessage, setAdsGalaxyMessage] = useState<string>('');
+  const [adsGalaxyRequestId, setAdsGalaxyRequestId] = useState<string | null>(null);
+  const [adsGalaxyEventId, setAdsGalaxyEventId] = useState<string | null>(null);
+  const [isRecheckingAdsGalaxy, setIsRecheckingAdsGalaxy] = useState<boolean>(false);
+  const completedStepsRef = useRef<number>(0);
+  const isMountedRef = useRef<boolean>(true);
+  const adsGalaxyPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (adsGalaxyPollTimerRef.current) {
+        clearTimeout(adsGalaxyPollTimerRef.current);
+        adsGalaxyPollTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Ad-Blocker Detection
   const [isAdBlockerDetected, setIsAdBlockerDetected] = useState<boolean>(false);
@@ -200,7 +244,8 @@ function UnlockModalContent({
         }
 
         setErrorMessage('');
-        const nextStep = completedSteps + 1;
+        const nextStep = completedStepsRef.current + 1;
+        completedStepsRef.current = nextStep;
         setCompletedSteps(nextStep);
 
         if (nextStep >= requiredAds) {
@@ -214,8 +259,202 @@ function UnlockModalContent({
         return false;
       }
     },
-    [completedSteps, requiredAds, telegramUser, triggerView, video._id]
+    [requiredAds, telegramUser, triggerView, video._id]
   );
+
+  // ===========================================================================
+  // FLOW 3: ADSGALAXY REWARDED AD (User-Triggered + Signed Callback Verified)
+  // Calls window.showAdsGalaxy() strictly on click. Frontend Promise resolution
+  // ONLY provides request_id for backend lookup — NEVER grants an unlock step
+  // until POST /api/v1/ads/adsgalaxy/callback verifies the HMAC signature.
+  // Completely isolated from Monetag reward verification.
+  // ===========================================================================
+  const checkAdsGalaxyServerConfirmation = useCallback(
+    async (
+      requestId: string,
+      eventId?: string
+    ): Promise<'verified' | 'pending' | 'stop'> => {
+      try {
+        const rawInitData = getTelegramRawInitData();
+        const res = await fetch(ADSGALAXY_CONFIG.VERIFY_STATUS_PATH, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(rawInitData ? { 'x-telegram-init-data-raw': rawInitData } : {}),
+          },
+          body: JSON.stringify({
+            requestId,
+            ...(eventId ? { eventId } : {}),
+            videoId: video._id,
+            userId: String(telegramUser.id),
+          }),
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (!isMountedRef.current) return 'stop';
+
+        if (!res.ok) {
+          setAdsGalaxyStatus('error');
+          setAdsGalaxyMessage(
+            data.error || 'Could not confirm AdsGalaxy reward with the server. No unlock step was granted.'
+          );
+          return 'stop';
+        }
+
+        if (data.verified && data.newlyRedeemed) {
+          setAdsGalaxyStatus('verified');
+          setAdsGalaxyMessage('AdsGalaxy reward verified by signed server callback.');
+          setAdsGalaxyRequestId(null);
+          setAdsGalaxyEventId(null);
+          setErrorMessage('');
+
+          const nextStep = completedStepsRef.current + 1;
+          completedStepsRef.current = nextStep;
+          setCompletedSteps(nextStep);
+
+          if (nextStep >= requiredAds) {
+            setIsUnlocked(true);
+            triggerView(video._id);
+          }
+          return 'verified';
+        }
+
+        if (data.verified && data.alreadyRedeemed) {
+          setAdsGalaxyStatus('error');
+          setAdsGalaxyMessage('This AdsGalaxy reward event has already been used.');
+          setAdsGalaxyRequestId(null);
+          setAdsGalaxyEventId(null);
+          return 'stop';
+        }
+
+        return 'pending';
+      } catch {
+        if (!isMountedRef.current) return 'stop';
+        setAdsGalaxyStatus('timeout');
+        setAdsGalaxyMessage(
+          'Network error checking server confirmation. Use Re-check below once connected.'
+        );
+        return 'stop';
+      }
+    },
+    [requiredAds, telegramUser.id, triggerView, video._id]
+  );
+
+  const pollAdsGalaxyConfirmation = useCallback(
+    async (requestId: string, eventId?: string) => {
+      const delaysMs = [0, 1500, 2500, 3000, 4000, 4000];
+
+      for (let attempt = 0; attempt < delaysMs.length; attempt++) {
+        if (!isMountedRef.current) return;
+
+        if (delaysMs[attempt] > 0) {
+          await new Promise<void>((resolve) => {
+            adsGalaxyPollTimerRef.current = setTimeout(() => {
+              adsGalaxyPollTimerRef.current = null;
+              resolve();
+            }, delaysMs[attempt]);
+          });
+          if (!isMountedRef.current) return;
+        }
+
+        const outcome = await checkAdsGalaxyServerConfirmation(requestId, eventId);
+        if (outcome === 'verified' || outcome === 'stop') {
+          return;
+        }
+      }
+
+      if (isMountedRef.current) {
+        setAdsGalaxyStatus('timeout');
+        setAdsGalaxyMessage(
+          'Ad finished, still waiting for the signed AdsGalaxy reward callback. Unlocks stay locked until confirmed by the server.'
+        );
+      }
+    },
+    [checkAdsGalaxyServerConfirmation]
+  );
+
+  const handleWatchAdsGalaxyAd = async () => {
+    if (
+      isUnlocked ||
+      isPlayingMonetagAd ||
+      isVerifyingSponsor ||
+      adsGalaxyStatus === 'loading' ||
+      adsGalaxyStatus === 'pending_confirmation'
+    ) {
+      return;
+    }
+
+    if (adsGalaxyPollTimerRef.current) {
+      clearTimeout(adsGalaxyPollTimerRef.current);
+      adsGalaxyPollTimerRef.current = null;
+    }
+
+    setErrorMessage('');
+    setAdsGalaxyStatus('loading');
+    setAdsGalaxyMessage('Opening AdsGalaxy ad...');
+    setAdsGalaxyRequestId(null);
+    setAdsGalaxyEventId(null);
+
+    // Lightweight start telemetry only (never records completion or reward from browser code)
+    trackAdTelemetry({
+      event: 'ad_start',
+      network: AD_NETWORKS.ADSGALAXY,
+      placement: AD_PLACEMENTS.ADSGALAXY_REWARDED,
+      contentId: video._id,
+      userId: telegramUser.id,
+    });
+
+    const outcome = await showAdsGalaxyRewardedAd();
+    if (!isMountedRef.current) return;
+
+    if (!outcome.success || !outcome.result) {
+      if (outcome.noFill) {
+        setAdsGalaxyStatus('no_fill');
+      } else if (outcome.invalidContext) {
+        setAdsGalaxyStatus('invalid_context');
+      } else {
+        setAdsGalaxyStatus('error');
+      }
+      setAdsGalaxyMessage(
+        outcome.error || 'AdsGalaxy ad could not be completed. No reward was granted.'
+      );
+      return;
+    }
+
+    // Do NOT grant an unlock step here — send request_id to our backend and await
+    // verification of the HMAC-signed AdsGalaxy server reward callback.
+    const { request_id: requestId, event_id: eventId } = outcome.result;
+    setAdsGalaxyRequestId(requestId);
+    setAdsGalaxyEventId(eventId || null);
+    setAdsGalaxyStatus('pending_confirmation');
+    setAdsGalaxyMessage(
+      'Ad completed. Waiting for AdsGalaxy signed server callback to verify your reward...'
+    );
+
+    await pollAdsGalaxyConfirmation(requestId, eventId);
+  };
+
+  const handleRecheckAdsGalaxyConfirmation = async () => {
+    if (!adsGalaxyRequestId || isRecheckingAdsGalaxy || isUnlocked) return;
+    setIsRecheckingAdsGalaxy(true);
+    setAdsGalaxyStatus('pending_confirmation');
+    setAdsGalaxyMessage('Checking server for signed AdsGalaxy reward callback...');
+
+    const outcome = await checkAdsGalaxyServerConfirmation(
+      adsGalaxyRequestId,
+      adsGalaxyEventId || undefined
+    );
+
+    if (isMountedRef.current) {
+      if (outcome === 'pending') {
+        setAdsGalaxyStatus('timeout');
+        setAdsGalaxyMessage(
+          'Signed reward callback has not arrived yet. Please wait a few seconds and try Re-check again.'
+        );
+      }
+      setIsRecheckingAdsGalaxy(false);
+    }
+  };
 
   // Countdown timer for Normal Web / Fallback Sponsor task
   useEffect(() => {
@@ -379,8 +618,11 @@ function UnlockModalContent({
   const currentStep = completedSteps + 1;
   const isMonetagAvailable = inTelegram && (settings?.monetagEnabled !== false);
 
+  const isAdsGalaxyBusy =
+    adsGalaxyStatus === 'loading' || adsGalaxyStatus === 'pending_confirmation';
+
   return (
-    <div className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-white/10 bg-[#10121a] shadow-2xl">
+    <div className="relative w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#10121a] shadow-2xl">
       {/* Header with Close */}
       <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5 bg-zinc-900/60">
         <div className="flex items-center gap-2">
@@ -607,7 +849,7 @@ function UnlockModalContent({
               /* MONETAG REWARDED INTERSTITIAL BUTTON (Telegram Mini App) */
               <button
                 onClick={handleWatchMonetagAd}
-                disabled={isPlayingMonetagAd}
+                disabled={isPlayingMonetagAd || isAdsGalaxyBusy}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#e50914] to-red-600 hover:from-red-600 hover:to-red-700 px-4 py-3 text-sm font-bold text-white shadow-lg transition-transform active:scale-[0.98] disabled:opacity-60"
               >
                 {isPlayingMonetagAd ? (
@@ -650,6 +892,93 @@ function UnlockModalContent({
               </div>
             )}
 
+            {/* Explicit AdsGalaxy Rewarded Ad Action (never auto-triggered) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-zinc-500">
+                <span className="h-px flex-1 bg-white/10" />
+                <span>Alternative Verified Ad</span>
+                <span className="h-px flex-1 bg-white/10" />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleWatchAdsGalaxyAd}
+                disabled={isPlayingMonetagAd || isVerifyingSponsor || isAdsGalaxyBusy}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-400/35 bg-indigo-500/15 hover:bg-indigo-500/25 px-4 py-2.5 text-xs sm:text-sm font-semibold text-indigo-100 transition active:scale-[0.98] disabled:opacity-55 disabled:cursor-not-allowed"
+              >
+                {adsGalaxyStatus === 'loading' ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-indigo-300 shrink-0" />
+                    <span>Loading AdsGalaxy Ad...</span>
+                  </>
+                ) : adsGalaxyStatus === 'pending_confirmation' ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-indigo-300 shrink-0" />
+                    <span>Verifying Server Callback...</span>
+                  </>
+                ) : (
+                  <>
+                    <Zap className="h-4 w-4 text-indigo-300 shrink-0" />
+                    <span>Watch AdsGalaxy Ad ({currentStep}/{requiredAds})</span>
+                  </>
+                )}
+              </button>
+
+              {adsGalaxyStatus !== 'idle' && adsGalaxyMessage && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`rounded-xl border p-3 text-xs space-y-2 ${
+                    adsGalaxyStatus === 'verified'
+                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                      : adsGalaxyStatus === 'pending_confirmation' || adsGalaxyStatus === 'loading'
+                      ? 'border-indigo-400/30 bg-indigo-500/10 text-indigo-100'
+                      : adsGalaxyStatus === 'no_fill' ||
+                        adsGalaxyStatus === 'invalid_context' ||
+                        adsGalaxyStatus === 'timeout'
+                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                      : 'border-red-500/30 bg-red-500/10 text-red-200'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    {adsGalaxyStatus === 'verified' ? (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                    ) : adsGalaxyStatus === 'pending_confirmation' || adsGalaxyStatus === 'loading' ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-indigo-300 shrink-0 mt-0.5" />
+                    ) : adsGalaxyStatus === 'timeout' ? (
+                      <Clock className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4 text-current shrink-0 mt-0.5" />
+                    )}
+                    <div className="flex-1 space-y-1 min-w-0">
+                      <p className="leading-relaxed">{adsGalaxyMessage}</p>
+                      {adsGalaxyRequestId && (
+                        <p className="font-mono text-[10px] opacity-75 truncate">
+                          Request ID: {adsGalaxyRequestId}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {adsGalaxyStatus === 'timeout' && adsGalaxyRequestId && (
+                    <button
+                      type="button"
+                      onClick={handleRecheckAdsGalaxyConfirmation}
+                      disabled={isRecheckingAdsGalaxy}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/20 hover:bg-amber-500/30 px-3 py-1.5 text-[11px] font-semibold text-amber-100 transition disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${isRecheckingAdsGalaxy ? 'animate-spin' : ''}`}
+                      />
+                      <span>
+                        {isRecheckingAdsGalaxy ? 'Checking...' : 'Re-check Server Confirmation'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Growth & 24h VIP Access Bar */}
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/5">
               {onOpenShare && (
@@ -681,7 +1010,7 @@ function UnlockModalContent({
                 <span>{inTelegram ? 'Telegram Mini App Secured' : 'Verified Secure Gateway'}</span>
               </span>
               <span className="text-[10px] text-zinc-500">
-                {inTelegram ? 'Monetag Network' : 'Adsterra Network'}
+                {inTelegram ? 'Monetag · AdsGalaxy' : 'Adsterra · AdsGalaxy'}
               </span>
             </div>
           </div>

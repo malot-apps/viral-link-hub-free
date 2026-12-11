@@ -125,4 +125,18 @@ export const config = {
   get bloggerSyncSecret(): string {
     return process.env.BLOGGER_SYNC_SECRET?.trim() || process.env.CRON_SECRET?.trim() || '';
   },
+  get adsgalaxyMiniAppId(): number {
+    const raw = process.env.ADSGALAXY_MINI_APP_ID?.trim();
+    const parsed = raw ? Number(raw) : 186;
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : 186;
+  },
+  get adsgalaxyCallbackSecret(): string {
+    return process.env.ADSGALAXY_CALLBACK_SECRET?.trim() || '';
+  },
+  get adsgalaxyTimestampToleranceSeconds(): number {
+    const raw = process.env.ADSGALAXY_TIMESTAMP_TOLERANCE_SECONDS?.trim();
+    const parsed = raw ? Number(raw) : 300;
+    if (!Number.isFinite(parsed)) return 300;
+    return Math.min(900, Math.max(30, Math.floor(parsed)));
+  },
 };
