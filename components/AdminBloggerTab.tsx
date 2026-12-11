@@ -649,6 +649,30 @@ export default function AdminBloggerTab({ appMode = 'production', onAuditChanged
           </div>
         </div>
 
+        {/* Vercel Hobby daily cron schedule notice */}
+        <div
+          className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-[11px] leading-relaxed ${
+            intervalInput < 1440
+              ? 'border-amber-500/30 bg-amber-500/10 text-amber-200/90'
+              : 'border-white/10 bg-[#0b0d13]/80 text-slate-300'
+          }`}
+        >
+          <Clock
+            className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+              intervalInput < 1440 ? 'text-amber-400' : 'text-slate-400'
+            }`}
+          />
+          <p>
+            <span className="font-semibold text-white">Vercel Hobby (Free) schedule limit:</span>{' '}
+            Vercel Hobby supports only <span className="font-semibold text-white">one scheduled cron run per day</span>{' '}
+            (configured for <code className="rounded bg-black/30 px-1 py-0.5 text-[10px] text-slate-200">0 3 * * *</code> — daily within the 03:00–03:59 UTC window).
+            {intervalInput < 1440
+              ? ' Shorter intervals saved here will only run once daily on Vercel Hobby; use Vercel Pro or an external scheduler sending an authenticated request to run more frequently.'
+              : ' Need more frequent automatic syncs? Upgrade to Vercel Pro or call the scheduled endpoint from an external cron service with your CRON_SECRET bearer token.'}{' '}
+            You can still use <span className="font-semibold text-white">Sync Now</span> anytime for immediate manual imports.
+          </p>
+        </div>
+
         {/* Footer actions + Cron URL note */}
         <div className="flex flex-col gap-3 border-t border-white/5 pt-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2 text-[11px] text-slate-400">

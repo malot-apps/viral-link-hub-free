@@ -1108,8 +1108,13 @@ async function executeBloggerSyncInternal(options: {
   if (options.trigger === 'cron' && !options.force && currentSettings.lastSyncAt) {
     const lastMs = Date.parse(currentSettings.lastSyncAt);
     const intervalMs = currentSettings.syncIntervalMinutes * 60 * 1000;
-    // Allow 20-second tolerance for cron jitter
-    if (!Number.isNaN(lastMs) && startedMs - lastMs < intervalMs - 20_000) {
+    // Vercel Hobby executes once-daily crons anywhere inside the target 1-hour UTC window;
+    // grant a 65-minute jitter allowance on daily vercel-cron runs so consecutive days are not skipped.
+    const jitterToleranceMs =
+      triggeredBy === 'vercel-cron' && currentSettings.syncIntervalMinutes >= 1440
+        ? 65 * 60 * 1000
+        : 20_000;
+    if (!Number.isNaN(lastMs) && startedMs - lastMs < intervalMs - jitterToleranceMs) {
       const nextSyncAt = new Date(lastMs + intervalMs).toISOString();
       const durationMs = Date.now() - startedMs;
       return {
