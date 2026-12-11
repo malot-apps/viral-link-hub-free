@@ -119,4 +119,10 @@ export const config = {
   get adminAllowedOrigin(): string {
     return process.env.ADMIN_ALLOWED_ORIGIN || process.env.APP_URL || '';
   },
+  get cronSecret(): string {
+    return process.env.CRON_SECRET?.trim() || '';
+  },
+  get bloggerSyncSecret(): string {
+    return process.env.BLOGGER_SYNC_SECRET?.trim() || process.env.CRON_SECRET?.trim() || '';
+  },
 };

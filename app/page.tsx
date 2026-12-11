@@ -1,11 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import Image from 'next/image';
 import Navbar from '@/components/Navbar';
 import AnnouncementBanner from '@/components/AnnouncementBanner';
 import HeroFeatured from '@/components/HeroFeatured';
 import VideoRow from '@/components/VideoRow';
+import UnifiedCatalogGrid from '@/components/UnifiedCatalogGrid';
 import UnlockModal from '@/components/UnlockModal';
 import TelegramUserSelector from '@/components/TelegramUserSelector';
 import MaintenanceScreen from '@/components/MaintenanceScreen';
@@ -18,9 +18,9 @@ import AdsterraBanner728x90 from '@/components/ads/AdsterraBanner728x90';
 import HeroIntroSection from '@/components/HeroIntroSection';
 import TelegramJoinCards from '@/components/TelegramJoinCards';
 import { isTelegramWebApp } from '@/lib/ad-manager';
-import { IVideo, ISettings, ITelegramUser, IUserProfile } from '@/lib/types';
+import { IVideo, IBloggerPost, ISettings, ITelegramUser, IUserProfile, UnifiedCatalogItem } from '@/lib/types';
 import { CURATED_FALLBACK_VIDEOS, DEFAULT_APP_SETTINGS } from '@/lib/catalog-seed';
-import { Search, Cloud, Send, Sparkles, Share2, ExternalLink } from 'lucide-react';
+import { Search, Cloud, Send, Sparkles, ExternalLink, Film, Newspaper } from 'lucide-react';
 
 declare global {
   interface Window {
@@ -84,10 +84,12 @@ export default function HomePage() {
   // Application Settings (Seeded with production defaults so first render never breaks)
   const [settings, setSettings] = useState<ISettings>(DEFAULT_APP_SETTINGS);
 
-  // Movie Catalog (Pre-seeded with instant curated catalog so site is never blank on cold start)
+  // Movie Catalog & Auto-Published Blogger Posts
   const [movies, setMovies] = useState<IVideo[]>(CURATED_FALLBACK_VIDEOS);
-  const [isCatalogLoading, setIsCatalogLoading] = useState<boolean>(false);
+  const [bloggerPosts, setBloggerPosts] = useState<IBloggerPost[]>([]);
+  const [, setIsCatalogLoading] = useState<boolean>(false);
   const [activeCategory, setActiveCategory] = useState<string>('All');
+  const [contentTypeFilter, setContentTypeFilter] = useState<'all' | 'videos' | 'posts'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Active Telegram User Identity
@@ -134,6 +136,17 @@ export default function HomePage() {
           setTelegramUser(tg.initDataUnsafe.user);
         }
       }
+      if (typeof window !== 'undefined') {
+        const categoryParam = new URLSearchParams(window.location.search).get('category')?.trim();
+        if (categoryParam) {
+          setActiveCategory(categoryParam);
+          if (categoryParam.toLowerCase() === 'posts') {
+            setContentTypeFilter('posts');
+          } else if (categoryParam !== 'All') {
+            setContentTypeFilter('videos');
+          }
+        }
+      }
     }, 0);
     return () => clearTimeout(timer);
   }, []);
@@ -162,6 +175,20 @@ export default function HomePage() {
       // Retains pre-seeded CURATED_FALLBACK_VIDEOS gracefully
     } finally {
       setIsCatalogLoading(false);
+    }
+  }, []);
+
+  // Fetch Published Blogger Posts (metadata only, strictly status=published)
+  const loadBloggerPosts = useCallback(async () => {
+    try {
+      const res = await fetch('/api/v1/posts?limit=60', { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        setBloggerPosts(json.data);
+      }
+    } catch {
+      // non-fatal — existing video catalog remains completely unaffected
     }
   }, []);
 
@@ -224,11 +251,12 @@ export default function HomePage() {
     }
   }, [telegramUser]);
 
-  // Initial catalog & app configuration load (runs once on mount)
+  // Initial catalog, published Blogger posts & app configuration load (runs once on mount)
   useEffect(() => {
     loadConfig();
     loadMovies();
-  }, [loadConfig, loadMovies]);
+    loadBloggerPosts();
+  }, [loadConfig, loadMovies, loadBloggerPosts]);
 
   // Telegram session sync & heartbeat ping loop
   useEffect(() => {
@@ -247,12 +275,20 @@ export default function HomePage() {
 
   // Filtered movies based on category and search
   const filteredMovies = useMemo(() => {
+    if (activeCategory.toLowerCase() === 'posts' || contentTypeFilter === 'posts') {
+      return [];
+    }
+
     let result = [...movies];
 
     if (activeCategory !== 'All') {
-      result = result.filter(
-        (m) => m.category.toLowerCase() === activeCategory.toLowerCase()
-      );
+      if (activeCategory.toLowerCase() === 'trending now') {
+        result = result.filter((m) => m.isFeatured || m.viewsCount > 25000 || m.category.toLowerCase() === 'trending');
+      } else {
+        result = result.filter(
+          (m) => m.category.toLowerCase() === activeCategory.toLowerCase()
+        );
+      }
     }
 
     if (searchQuery.trim()) {
@@ -266,7 +302,53 @@ export default function HomePage() {
     }
 
     return result;
-  }, [movies, activeCategory, searchQuery]);
+  }, [movies, activeCategory, contentTypeFilter, searchQuery]);
+
+  // Filtered published Blogger posts
+  const filteredPosts = useMemo(() => {
+    const isCategoryCompatible =
+      activeCategory === 'All' || activeCategory.toLowerCase() === 'posts';
+    if (!isCategoryCompatible || contentTypeFilter === 'videos') {
+      return [];
+    }
+
+    let result = [...bloggerPosts];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter((p) => p.title.toLowerCase().includes(q));
+    }
+    return result;
+  }, [bloggerPosts, activeCategory, contentTypeFilter, searchQuery]);
+
+  // Unified catalog combining videos and published Blogger posts chronologically
+  const unifiedCatalogItems = useMemo<UnifiedCatalogItem[]>(() => {
+    const videoItems: UnifiedCatalogItem[] = filteredMovies.map((video) => ({
+      kind: 'video',
+      id: video._id,
+      sortTimestamp: Date.parse(video.createdAt) || 0,
+      video,
+    }));
+
+    const postItems: UnifiedCatalogItem[] = filteredPosts.map((post) => ({
+      kind: 'post',
+      id: post.id,
+      sortTimestamp: Date.parse(post.publishedAt) || 0,
+      post,
+    }));
+
+    return [...postItems, ...videoItems].sort((a, b) => b.sortTimestamp - a.sortTimestamp);
+  }, [filteredMovies, filteredPosts]);
+
+  const handleSelectCategory = useCallback((category: string) => {
+    setActiveCategory(category);
+    if (category.toLowerCase() === 'posts') {
+      setContentTypeFilter('posts');
+    } else if (category !== 'All') {
+      setContentTypeFilter('videos');
+    } else {
+      setContentTypeFilter('all');
+    }
+  }, []);
 
   // Categories for grouped rows
   const viralMovies = useMemo(
@@ -313,7 +395,7 @@ export default function HomePage() {
       <Navbar
         appName={settings.appName}
         activeCategory={activeCategory}
-        onSelectCategory={setActiveCategory}
+        onSelectCategory={handleSelectCategory}
         telegramUser={telegramUser}
         userProfile={userProfile}
         onOpenUserModal={() => setIsUserModalOpen(true)}
@@ -358,7 +440,7 @@ export default function HomePage() {
 
           {/* Search & Quick Filter Bar */}
           <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               {/* Search Input */}
               <div className="relative flex-1 max-w-md">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
@@ -366,7 +448,7 @@ export default function HomePage() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search movies, bufferless ⚡ links, anime, clips..."
+                  placeholder="Search movies, posts, bufferless ⚡ links, anime..."
                   className="w-full rounded-lg border border-white/10 bg-zinc-900/90 py-2.5 pl-10 pr-4 text-xs sm:text-sm text-white placeholder-zinc-500 backdrop-blur-md transition-colors focus:border-[#e50914] focus:outline-none"
                 />
                 {searchQuery && (
@@ -379,16 +461,65 @@ export default function HomePage() {
                 )}
               </div>
 
-              {/* Status Info */}
-              <div className="flex items-center gap-3 text-xs text-zinc-400">
-                <span className="flex items-center gap-1">
-                  <Cloud className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>Direct bufferless ⚡ Mirrors</span>
-                </span>
-                <span aria-hidden="true" className="text-zinc-600">·</span>
-                <span>
-                  {filteredMovies.length} Title{filteredMovies.length === 1 ? '' : 's'}
-                </span>
+              {/* Unified Content-Type Filter & Status Info */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex items-center rounded-lg border border-white/10 bg-zinc-900/90 p-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContentTypeFilter('all');
+                      if (activeCategory.toLowerCase() === 'posts') setActiveCategory('All');
+                    }}
+                    className={`rounded-md px-3 py-1 font-semibold transition ${
+                      contentTypeFilter === 'all' && activeCategory === 'All'
+                        ? 'bg-[#e50914] text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    All ({movies.length + bloggerPosts.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContentTypeFilter('videos');
+                      if (activeCategory.toLowerCase() === 'posts') setActiveCategory('All');
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-md px-3 py-1 font-semibold transition ${
+                      contentTypeFilter === 'videos'
+                        ? 'bg-[#e50914] text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <Film className="h-3 w-3" />
+                    Videos ({movies.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContentTypeFilter('posts');
+                      setActiveCategory('Posts');
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-md px-3 py-1 font-semibold transition ${
+                      contentTypeFilter === 'posts' || activeCategory.toLowerCase() === 'posts'
+                        ? 'bg-amber-500 text-zinc-950'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <Newspaper className="h-3 w-3" />
+                    Posts ({bloggerPosts.length})
+                  </button>
+                </div>
+
+                <div className="hidden sm:flex items-center gap-2.5 text-xs text-zinc-400">
+                  <span className="flex items-center gap-1">
+                    <Cloud className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>Direct Mirrors</span>
+                  </span>
+                  <span aria-hidden="true" className="text-zinc-600">·</span>
+                  <span className="tabular-nums">
+                    {unifiedCatalogItems.length} Item{unifiedCatalogItems.length === 1 ? '' : 's'}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -468,75 +599,80 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* Search / Filter Results View */}
-          {searchQuery.trim() || activeCategory !== 'All' ? (
+          {/* Search / Filter Results View (Unified Videos + Blogger Posts) */}
+          {searchQuery.trim() || activeCategory !== 'All' || contentTypeFilter !== 'all' ? (
             <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-              <h2 className="mb-4 text-lg font-bold text-white">
-                {searchQuery ? `Search Results for "${searchQuery}"` : `${activeCategory} Collection`}
-              </h2>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-white">
+                  {searchQuery
+                    ? `Search Results for "${searchQuery}"`
+                    : activeCategory.toLowerCase() === 'posts' || contentTypeFilter === 'posts'
+                    ? 'Latest Auto-Published Posts'
+                    : contentTypeFilter === 'videos' && activeCategory === 'All'
+                    ? 'All Videos'
+                    : `${activeCategory} Collection`}
+                </h2>
+                <span className="text-xs text-zinc-400 tabular-nums">
+                  {unifiedCatalogItems.length} result{unifiedCatalogItems.length === 1 ? '' : 's'}
+                </span>
+              </div>
 
-              {filteredMovies.length === 0 ? (
-                <div className="rounded-xl border border-white/10 bg-zinc-900/40 p-12 text-center text-zinc-400">
-                  <p className="text-sm">No videos found matching your query.</p>
-                  <button
-                    onClick={() => {
-                      setSearchQuery('');
-                      setActiveCategory('All');
-                    }}
-                    className="mt-3 text-xs font-semibold text-[#e50914] hover:underline"
-                  >
-                    Reset Filters
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 sm:gap-4">
-                  {filteredMovies.map((video) => (
-                    <div
-                      key={video._id}
-                      onClick={() => handleOpenUnlockModal(video)}
-                      className="group relative cursor-pointer overflow-hidden rounded-lg border border-white/5 bg-zinc-900 transition-all duration-200 hover:scale-[1.02] hover:border-white/20"
-                    >
-                      <div className="relative aspect-[3/4] w-full bg-zinc-950">
-                        <Image
-                          src={video.posterUrl}
-                          alt={video.title}
-                          fill
-                          sizes="(max-width: 640px) 160px, 220px"
-                          className="object-cover"
-                          referrerPolicy="no-referrer"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/20 to-transparent" />
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setShareTargetVideo(video);
-                            setIsShareModalOpen(true);
-                          }}
-                          className="absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 hover:bg-[#2AABEE] text-zinc-300 hover:text-white backdrop-blur-sm transition"
-                          title="Share Link"
-                        >
-                          <Share2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                      <div className="p-3 space-y-1">
-                        <h3 className="line-clamp-1 text-xs font-semibold text-white group-hover:text-[#e50914]">
-                          {video.title}
-                        </h3>
-                        <div className="flex items-center gap-1.5 text-[10px] text-zinc-400">
-                          <span>{video.quality || '1080p'}</span>
-                          <span aria-hidden="true" className="text-zinc-600">·</span>
-                          <span>{video.fileSize || '1.4 GB'}</span>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <UnifiedCatalogGrid
+                items={unifiedCatalogItems}
+                onOpenUnlockModal={handleOpenUnlockModal}
+                onOpenShare={(video) => {
+                  setShareTargetVideo(video);
+                  setIsShareModalOpen(true);
+                }}
+                emptyMessage={
+                  activeCategory.toLowerCase() === 'posts' || contentTypeFilter === 'posts'
+                    ? 'No published Blogger posts yet. Configure your RSS/Atom feed and run a sync in the Admin Dashboard.'
+                    : 'No videos or posts found matching your query.'
+                }
+                onResetFilters={() => {
+                  setSearchQuery('');
+                  setActiveCategory('All');
+                  setContentTypeFilter('all');
+                }}
+              />
             </div>
           ) : (
-            /* Standard Netflix-style Catalog with Category Rows */
+            /* Standard Netflix-style Catalog + Unified Latest Releases Grid */
             <div className="mt-4 space-y-4">
+              {/* Unified Catalog Grid (Blogger Posts + Videos Together with Clear Labels) */}
+              <section id="unified-catalog" className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-bold tracking-tight text-white sm:text-xl">
+                      Latest Catalog &amp; Posts
+                    </h2>
+                    <p className="text-xs text-zinc-400">
+                      {bloggerPosts.length > 0
+                        ? `Showing ${movies.length} video${movies.length === 1 ? '' : 's'} and ${bloggerPosts.length} published post${bloggerPosts.length === 1 ? '' : 's'} together`
+                        : 'Unified grid displaying videos and auto-published Blogger posts'}
+                    </p>
+                  </div>
+                  {bloggerPosts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCategory('Posts')}
+                      className="text-xs font-semibold text-amber-400 hover:text-amber-300 transition-colors"
+                    >
+                      Posts Only ({bloggerPosts.length})
+                    </button>
+                  )}
+                </div>
+
+                <UnifiedCatalogGrid
+                  items={unifiedCatalogItems}
+                  onOpenUnlockModal={handleOpenUnlockModal}
+                  onOpenShare={(video) => {
+                    setShareTargetVideo(video);
+                    setIsShareModalOpen(true);
+                  }}
+                />
+              </section>
+
               <VideoRow
                 title="🎬 Viral Movies"
                 videos={viralMovies}
@@ -692,7 +828,7 @@ export default function HomePage() {
         activeTab={mobileActiveTab}
         onSelectTab={setMobileActiveTab}
         activeCategory={activeCategory}
-        onSelectCategory={setActiveCategory}
+        onSelectCategory={handleSelectCategory}
         telegramUser={telegramUser}
         onOpenUserModal={() => setIsUserModalOpen(true)}
         onOpenPremiumModal={() => setIsPremiumModalOpen(true)}

@@ -73,3 +73,49 @@ export function isOriginAllowed(origin?: string | null): boolean {
 
   return allowedOrigins.includes(origin.toLowerCase());
 }
+
+/**
+ * Verifies same-origin or configured allowed origin on state-changing admin requests.
+ * Requests carrying a valid Authorization Bearer token (non-cookie) are permitted.
+ */
+export function isAdminMutationOriginValid(headers: Headers): boolean {
+  const authHeader = headers.get('authorization');
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return true;
+  }
+
+  const origin = headers.get('origin');
+  if (!origin) {
+    return true;
+  }
+
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const forwardedHost = headers.get('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase();
+    const host = headers.get('host')?.trim().toLowerCase();
+
+    if ((forwardedHost && originHost === forwardedHost) || (host && originHost === host)) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+
+  if (config.adminAllowedOrigin) {
+    return isOriginAllowed(origin);
+  }
+
+  return false;
+}
+
+/**
+ * Strips PostgREST filter control characters and wildcard syntax from user search input.
+ */
+export function escapeSearchTerm(input: string, maxLength = 120): string {
+  return input
+    .trim()
+    .slice(0, maxLength)
+    .replace(/[%_(),.*\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}

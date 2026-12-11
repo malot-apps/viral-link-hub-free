@@ -1,4 +1,4 @@
-import { IVideo, ISettings, IVisitorLog, ITelegramEntity, ITelegramDestination, IGrowthMission, IUserMissionProgress, ICampaign } from './types';
+import { IVideo, ISettings, IVisitorLog, ITelegramEntity, ITelegramDestination, IGrowthMission, IUserMissionProgress, ICampaign, IBloggerPost, IBloggerSyncSettings, IBloggerSyncLog } from './types';
 import { INITIAL_TELEGRAM_DESTINATIONS } from './catalog-seed';
 
 /**
@@ -210,6 +210,9 @@ declare global {
     missions: IGrowthMission[];
     userMissionProgress: Map<string, IUserMissionProgress[]>;
     campaigns: ICampaign[];
+    bloggerPosts?: IBloggerPost[];
+    bloggerSettings?: IBloggerSyncSettings;
+    bloggerSyncLogs?: IBloggerSyncLog[];
   } | undefined;
 }
 
@@ -535,6 +538,26 @@ if (!global.__DEMO_DATA_STORE__) {
         createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
       },
     ],
+    bloggerPosts: [],
+    bloggerSettings: {
+      feedUrl: '',
+      autoSyncEnabled: false,
+      syncIntervalMinutes: 15,
+      lastSyncAt: null,
+      lastSyncStatus: 'idle',
+      lastSyncMessage: '',
+      lastSyncTrigger: '',
+      lastImportedCount: 0,
+      lastUpdatedCount: 0,
+      lastSkippedCount: 0,
+      lastFailedCount: 0,
+      totalImportedCount: 0,
+      totalUpdatedCount: 0,
+      totalSkippedCount: 0,
+      totalFailedCount: 0,
+      updatedAt: new Date().toISOString(),
+    },
+    bloggerSyncLogs: [],
   };
 }
 

@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/v1/cron/blogger-sync",
+      "schedule": "*/15 * * * *"
+    }
+  ]
+}

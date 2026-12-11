@@ -26,11 +26,16 @@ export async function POST(req: NextRequest) {
     message: 'Admin logged out successfully',
   });
 
+  const isHttps =
+    isProduction() ||
+    req.headers.get('x-forwarded-proto') === 'https' ||
+    req.nextUrl.protocol === 'https:';
+
   // Clear HttpOnly session cookie
   response.cookies.set(ADMIN_COOKIE_NAME, '', {
     httpOnly: true,
-    secure: isProduction(),
-    sameSite: 'lax',
+    secure: isHttps,
+    sameSite: isHttps ? 'none' : 'lax',
     path: '/',
     expires: new Date(0),
     maxAge: 0,

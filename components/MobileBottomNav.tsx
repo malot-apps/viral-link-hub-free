@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Home, Layers, Sparkles, User, Check, X, Film, Flame, Cloud, Zap } from 'lucide-react';
+import { Home, Layers, Sparkles, User, Check, X, Film, Flame, Cloud, Zap, Newspaper } from 'lucide-react';
 import { ITelegramUser } from '@/lib/types';
 
 interface MobileBottomNavProps {
@@ -27,6 +27,7 @@ export default function MobileBottomNav({
 
   const categories = [
     { label: 'All Collections', id: 'All', icon: Zap },
+    { label: 'Latest Posts', id: 'Posts', icon: Newspaper },
     { label: 'Viral Movies', id: 'Viral Movies', icon: Film },
     { label: 'bufferless ⚡ Exclusives', id: 'bufferless ⚡ Exclusives', icon: Cloud },
     { label: 'Trending Now', id: 'Trending Now', icon: Flame },

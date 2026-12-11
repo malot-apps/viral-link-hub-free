@@ -315,6 +315,110 @@ export interface ITelegramUser {
   photo_url?: string;
 }
 
+// ============================================================================
+// BLOGGER AUTO PUBLISHER TYPES (Metadata Only — Never Stores HTML/Body)
+// ============================================================================
+
+export type BloggerPostStatus = 'published' | 'unpublished' | 'archived';
+
+export type BloggerSyncStatus = 'idle' | 'running' | 'success' | 'partial' | 'failed';
+
+export type BloggerSyncLogStatus = 'success' | 'partial' | 'failed' | 'skipped';
+
+export interface IBloggerPost {
+  id: string;
+  bloggerPostId: string;
+  title: string;
+  slug: string;
+  thumbnailUrl: string | null;
+  originalUrl: string;
+  publishedAt: string;
+  sourceUpdatedAt?: string | null;
+  status: BloggerPostStatus;
+  contentType: 'post';
+  viewsCount: number;
+  syncedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IBloggerSyncSettings {
+  feedUrl: string;
+  autoSyncEnabled: boolean;
+  syncIntervalMinutes: number;
+  lastSyncAt: string | null;
+  lastSyncStatus: BloggerSyncStatus;
+  lastSyncMessage: string;
+  lastSyncTrigger: 'manual' | 'cron' | '';
+  lastImportedCount: number;
+  lastUpdatedCount: number;
+  lastSkippedCount: number;
+  lastFailedCount: number;
+  totalImportedCount: number;
+  totalUpdatedCount: number;
+  totalSkippedCount: number;
+  totalFailedCount: number;
+  updatedAt: string;
+}
+
+export interface IBloggerSyncLog {
+  id: string;
+  triggerType: 'manual' | 'cron';
+  triggeredBy: string;
+  feedUrl: string;
+  status: BloggerSyncLogStatus;
+  totalFetched: number;
+  importedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  durationMs: number;
+  errorMessage: string;
+  details?: Record<string, any>;
+  startedAt: string;
+  completedAt: string;
+}
+
+export interface IBloggerSyncResult {
+  success: boolean;
+  skipped?: boolean;
+  reason?: string;
+  status: BloggerSyncLogStatus;
+  feedUrl: string;
+  totalFetched: number;
+  importedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  durationMs: number;
+  message: string;
+  nextSyncAt?: string | null;
+  errors: string[];
+  settings: IBloggerSyncSettings;
+  log?: IBloggerSyncLog;
+}
+
+export interface IBloggerPostCounts {
+  total: number;
+  published: number;
+  unpublished: number;
+  archived: number;
+}
+
+export type UnifiedCatalogItem =
+  | {
+      kind: 'video';
+      id: string;
+      sortTimestamp: number;
+      video: IVideo;
+    }
+  | {
+      kind: 'post';
+      id: string;
+      sortTimestamp: number;
+      post: IBloggerPost;
+    };
+
 declare global {
   interface Window {
     Telegram?: {

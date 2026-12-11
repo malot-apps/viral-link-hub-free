@@ -32,6 +32,7 @@ export default function Navbar({
 }: NavbarProps) {
   const navItems = [
     { label: 'All', category: 'All' },
+    { label: 'Posts', category: 'Posts' },
     { label: 'Viral Movies', category: 'Viral Movies' },
     { label: 'VIP Cloud', category: 'VIP Cloud' },
     { label: 'Trending', category: 'Trending' },

@@ -31,10 +31,12 @@ import {
   Info,
   TrendingUp,
   Send,
+  Rss,
 } from 'lucide-react';
 import { IVideo, ISettings, IVisitorLog } from '@/lib/types';
 import AdminGrowthTab from '@/components/AdminGrowthTab';
 import AdminDestinationsTab from '@/components/AdminDestinationsTab';
+import AdminBloggerTab from '@/components/AdminBloggerTab';
 import ImageUploader from '@/components/ImageUploader';
 
 interface AdminStats {
@@ -82,7 +84,7 @@ export default function AdminDashboard({
   const [appMode, setAppMode] = useState<'production' | 'demo'>('production');
 
   // Navigation Tabs
-  const [activeTab, setActiveTab] = useState<'analytics' | 'growth' | 'destinations' | 'videos' | 'settings' | 'audit' | 'api-console'>('analytics');
+  const [activeTab, setActiveTab] = useState<'analytics' | 'growth' | 'destinations' | 'videos' | 'blogger' | 'settings' | 'audit' | 'api-console'>('analytics');
 
   // Login form state
   const [usernameInput, setUsernameInput] = useState('');
@@ -851,6 +853,18 @@ export default function AdminDashboard({
           </button>
 
           <button
+            onClick={() => setActiveTab('blogger')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold tracking-wide transition whitespace-nowrap ${
+              activeTab === 'blogger'
+                ? 'bg-amber-600 text-white shadow-md shadow-amber-600/20'
+                : 'text-slate-400 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <Rss className="w-4 h-4" />
+            <span>Blogger Auto Publisher</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab('settings')}
             className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold tracking-wide transition whitespace-nowrap ${
               activeTab === 'settings'
@@ -1056,6 +1070,15 @@ export default function AdminDashboard({
         {activeTab === 'destinations' && (
           <div className="space-y-6">
             <AdminDestinationsTab appMode={appMode} />
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* TAB: BLOGGER AUTO PUBLISHER                                   */}
+        {/* ------------------------------------------------------------- */}
+        {activeTab === 'blogger' && (
+          <div className="space-y-6">
+            <AdminBloggerTab appMode={appMode} onAuditChanged={fetchAuditLogsList} />
           </div>
         )}
 

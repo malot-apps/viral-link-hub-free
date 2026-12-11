@@ -72,11 +72,16 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // Set secure HttpOnly session cookie
+    const isHttps =
+      isProduction() ||
+      req.headers.get('x-forwarded-proto') === 'https' ||
+      req.nextUrl.protocol === 'https:';
+
+    // Set secure HttpOnly session cookie (SameSite=None over HTTPS for iframe compatibility)
     response.cookies.set(ADMIN_COOKIE_NAME, token, {
       httpOnly: true,
-      secure: isProduction(),
-      sameSite: 'lax',
+      secure: isHttps,
+      sameSite: isHttps ? 'none' : 'lax',
       path: '/',
       maxAge: 60 * 60 * 24 * 7, // 7 days
     });
